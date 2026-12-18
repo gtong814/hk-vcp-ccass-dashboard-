@@ -301,6 +301,11 @@
       "./data/latest.json",
       "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/latest.json"
     ];
+    const NAME_MAP = {
+      "00179": "德昌電機控股",
+      "00189": "順風清潔能源",
+      "00425": "敏實集團"
+    };
     const FALLBACK_CCASS = [
       { code: "00700", name: "騰訊控股", sector: "科網", score: 78, grade: "A", price: 420.0, chg5d: 2.1, mrs: 11.4, mainPct: 14.2, cr10: 76.5, cr10Chg: 0.4, southNet: 9500000, retailNet: -4100000, tags: ["北水淨買", "散戶減持"], flags: { sa: 1, resonance: 1, warn: 0 } },
       { code: "09988", name: "阿里巴巴-W", sector: "科網", score: 72, grade: "A", price: 96.5, chg5d: 1.5, mrs: 8.2, mainPct: 11.1, cr10: 71.0, cr10Chg: 0.2, southNet: 4200000, retailNet: -1200000, tags: ["北水淨買"], flags: { sa: 1, warn: 0 } },
@@ -318,6 +323,12 @@
     let distChart = null;
 
     const norm = raw => { const d = String(raw || "").replace(/\D/g, ""); return d ? d.padStart(5, "0") : ""; };
+    const resolveName = (code, rawName, fallback = "") => {
+      const k = norm(code);
+      const s = String(rawName || "").trim();
+      if (!s || /^股份\s*\d+$/i.test(s)) return NAME_MAP[k] || s || fallback;
+      return s;
+    };
     const fmt = (n, dec = 2) => (n === null || n === undefined || n === "" || Number.isNaN(Number(n))) ? "-" : Number(n).toLocaleString("en-HK", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     const fmtInt = n => (n === null || n === undefined || Number.isNaN(Number(n))) ? "-" : (Number(n) >= 0 ? "+" : "") + Math.round(Number(n)).toLocaleString("en-HK");
     const zoneOf = v => !v ? "-" : (v.zone && v.zone !== "-" ? v.zone : (v.ready_to_buy === 1 ? "突破區" : (v.vcp_valid === 1 && Number(v.dist_pivot_pct) >= -6 && Number(v.dist_pivot_pct) <= 2 ? "伏擊區" : (v.vcp_valid === 1 ? "觀察區" : "未達標"))));
@@ -351,12 +362,12 @@
       }
       if (ccass) {
         const list = Array.isArray(ccass) ? ccass : (ccass.rows || ccass.items || ccass.stocks || []);
-        if (list.length) CCASS_ROWS = list;
+        if (list.length) CCASS_ROWS = list.map(c => ({ ...c, code: norm(c.code || c.ticker || c.stock_code), name: resolveName(c.code || c.ticker || c.stock_code, c.name) }));
       }
 
       const map = new Map();
       VCP_ITEMS.forEach(v => { const c = norm(v.ticker); if (c) map.set(c, { code: c, vcp: v, ccass: null }); });
-      CCASS_ROWS.forEach(c => { const k = norm(c.code || c.ticker || c.stock_code); if (!k) return; c.code = k; map.has(k) ? (map.get(k).ccass = c) : map.set(k, { code: k, vcp: null, ccass: c }); });
+      CCASS_ROWS.forEach(c => { const k = norm(c.code || c.ticker || c.stock_code); if (!k) return; c.code = k; c.name = resolveName(k, c.name); map.has(k) ? (map.get(k).ccass = c) : map.set(k, { code: k, vcp: null, ccass: c }); });
       MERGED_ROWS = Array.from(map.values()).sort((a, b) => ((b.vcp?.vcp_valid ? 100 : 0) + (b.ccass?.score || 0)) - ((a.vcp?.vcp_valid ? 100 : 0) + (a.ccass?.score || 0)));
 
       document.getElementById("globalMeta").textContent = `VCP 更新：${VCP_META.updated_at}（${VCP_META.benchmark}）｜CCASS 總池：${CCASS_ROWS.length} 檔`;
@@ -385,7 +396,8 @@
         if (state.mFilter === "both" && !(m.vcp && m.ccass)) return false;
         if (state.mFilter === "south_buy" && !(Number(m.ccass?.southNet || 0) > 0 || (m.ccass?.tags || []).join(" ").includes("北水淨買"))) return false;
         if (state.mFilter === "warn" && !m.ccass?.flags?.warn) return false;
-        if (q && !`${m.code} ${m.ccass?.name || ""} ${m.ccass?.sector || ""} ${m.vcp?.ticker || ""}`.toLowerCase().includes(q)) return false;
+        const dName = resolveName(m.code, m.ccass?.name, m.vcp?.ticker || "");
+        if (q && !`${m.code} ${dName} ${m.ccass?.sector || ""} ${m.vcp?.ticker || ""}`.toLowerCase().includes(q)) return false;
         return true;
       });
     }
@@ -394,9 +406,10 @@
       const rows = getMergedFiltered();
       document.getElementById("mergedBody").innerHTML = rows.length ? rows.slice(0, 300).map(m => {
         const z = zoneOf(m.vcp), sp = stopPctOf(m.vcp), v = m.vcp, c = m.ccass;
+        const displayName = resolveName(m.code, c?.name, v?.ticker || "");
         const zCls = z === "突破區" ? "badge-up" : (z === "伏擊區" ? "badge-warn" : "muted");
         return `<tr class="stock-row ${m.code === state.selectedCode ? "selected-stock" : ""}" onclick="selectStock('${m.code}')">
-          <td class="text-left"><strong>${m.code}</strong> ${c?.name || v?.ticker || ""}<span class="sector-tag">${c?.sector || ""}</span></td>
+          <td class="text-left"><strong>${m.code}</strong> ${displayName}<span class="sector-tag">${c?.sector || ""}</span></td>
           <td><span class="${zCls}">${z}</span></td><td>${fmt(v?.close ?? c?.price)}</td>
           <td>${v ? `${v.tt_score ?? (v.tt_pass ? 8 : 0)}/8` : "-"}</td>
           <td>${v?.pivot ? fmt(v.pivot) : "-"} <span class="${Number(v?.dist_pivot_pct)>=0?"up":"down"}">${v?.dist_pivot_pct ?? ""}</span></td>
@@ -439,7 +452,8 @@
       document.getElementById("clearFiltersBtn").style.display = keys.length > 1 ? "inline-block" : "none";
       const filtered = CCASS_ROWS.filter(r => {
         if (keys.length && !keys.every(k => k === "retail_cut" ? Number(r.retailNet) < 0 : k === "south_buy" ? Number(r.southNet) > 0 : Boolean(r.flags?.[k]))) return false;
-        if (q && !`${r.code} ${r.name} ${r.sector}`.toLowerCase().includes(q)) return false;
+        const dName = resolveName(r.code, r.name);
+        if (q && !`${r.code} ${dName} ${r.sector}`.toLowerCase().includes(q)) return false;
         return true;
       }).sort((a,b) => state.sortAsc ? (a.score||0)-(b.score||0) : (b.score||0)-(a.score||0));
       const per = state.pageSize === "all" ? Math.max(1, filtered.length) : state.pageSize;
@@ -448,7 +462,7 @@
       const start = state.pageSize === "all" ? 0 : (state.currentPage - 1) * per;
       const pageRows = filtered.slice(start, start + per);
       document.getElementById("scannerBody").innerHTML = pageRows.map(r => `<tr class="stock-row ${r.code === state.selectedCode ? "selected-stock" : ""}" onclick="selectStock('${r.code}')">
-        <td class="text-left"><strong>${r.code}</strong> ${r.name}<span class="sector-tag">${r.sector||""}</span></td>
+        <td class="text-left"><strong>${r.code}</strong> ${resolveName(r.code, r.name)}<span class="sector-tag">${r.sector||""}</span></td>
         <td><span class="score-pill grade-${r.grade||"C"}">${r.score}</span></td><td>${fmt(r.price)}</td>
         <td class="${r.chg5d>=0?"up":"down"}">${fmt(r.chg5d)}%</td><td class="${r.mrs>=0?"up":"down"}">${fmt(r.mrs)}</td>
         <td>${fmt(r.mainPct)}%</td><td>${fmt(r.cr10,1)}%</td><td class="${r.cr10Chg>=0?"up":"down"}">${fmt(r.cr10Chg)}%</td>
@@ -473,7 +487,8 @@
         `https://gtong814.github.io/hk-ccass-dashboard2/data/stocks/${code}.json`
       ]);
       state.detailData = detail || {
-        stock_code: code, stock_name: CCASS_ROWS.find(r=>r.code===code)?.name || "",
+        stock_code: code,
+        stock_name: resolveName(code, CCASS_ROWS.find(r=>r.code===code)?.name || ""),
         brokers: [
           { broker_id: "A00003", broker_name: "滬港通", tags: ["北水／中資"], latest_pct: 6.2, windows: { "3D":{delta_pp:0.3,max_single_gain_pp:0.2}, "1W":{delta_pp:0.6,max_single_gain_pp:0.3}, "1M":{delta_pp:1.2,max_single_gain_pp:0.5}, "3M":{delta_pp:2.1,max_single_gain_pp:0.7} } },
           { broker_id: "A00004", broker_name: "深港通", tags: ["北水／中資"], latest_pct: 4.1, windows: { "3D":{delta_pp:0.2,max_single_gain_pp:0.15}, "1W":{delta_pp:0.4,max_single_gain_pp:0.25}, "1M":{delta_pp:0.9,max_single_gain_pp:0.4}, "3M":{delta_pp:1.5,max_single_gain_pp:0.5} } }
@@ -489,7 +504,8 @@
 
     function renderDetail() {
       const d = state.detailData, q = state.brokerSearch.trim().toLowerCase();
-      document.getElementById("detailTitle").textContent = `${d.stock_code} ${d.stock_name || ""} — CCASS Top 9 分佈`;
+      const sName = resolveName(d.stock_code, d.stock_name);
+      document.getElementById("detailTitle").textContent = `${d.stock_code} ${sName} — CCASS Top 9 分佈`;
       const brokers = (d.brokers || []).filter(b => {
         const w = b.windows?.[state.win]; if (!w) return false;
         if (q && !`${b.broker_id} ${b.broker_name}`.toLowerCase().includes(q)) return false;
@@ -536,7 +552,7 @@
       exportCsv(["ticker","zone","close","tt_score","vcp_valid","pivot","stop_loss","dist_pivot_pct"], VCP_ITEMS.map(x=>[x.ticker,zoneOf(x),x.close,x.tt_score,x.vcp_valid,x.pivot,x.stop_loss,x.dist_pivot_pct]), "HK_VCP.csv");
     }
     function downloadMergedCSV() {
-      exportCsv(["code","name","zone","close","vcp_valid","ccass_score","main_pct","cr10","south_net","retail_net"], getMergedFiltered().map(m=>[m.code,m.ccass?.name||"",zoneOf(m.vcp),m.vcp?.close??m.ccass?.price??"",m.vcp?.vcp_valid??"",m.ccass?.score??"",m.ccass?.mainPct??"",m.ccass?.cr10??"",m.ccass?.southNet??"",m.ccass?.retailNet??""]), "HK_VCP_CCASS_Merged.csv");
+      exportCsv(["code","name","zone","close","vcp_valid","ccass_score","main_pct","cr10","south_net","retail_net"], getMergedFiltered().map(m=>[m.code,resolveName(m.code,m.ccass?.name,""),zoneOf(m.vcp),m.vcp?.close??m.ccass?.price??"",m.vcp?.vcp_valid??"",m.ccass?.score??"",m.ccass?.mainPct??"",m.ccass?.cr10??"",m.ccass?.southNet??"",m.ccass?.retailNet??""]), "HK_VCP_CCASS_Merged.csv");
     }
 
     document.querySelectorAll("#mainTabs .tab-btn").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#mainTabs .tab-btn").forEach(x=>x.classList.toggle("active",x===b)); document.querySelectorAll(".view-section").forEach(s=>s.classList.toggle("active",s.id==="view-"+b.dataset.tab)); });
