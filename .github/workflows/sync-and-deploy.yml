@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -15,17 +15,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sync-and-build:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout merged repo
+      - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Sync data from source repos
+      - name: Sync latest data from source repos
         env:
           SOURCE_PAT: ${{ secrets.SOURCE_PAT }}
         run: |
-          set -e
           mkdir -p data/stocks
 
           fetch_file() {
@@ -38,29 +37,22 @@ jobs:
             fi
           }
 
-          # 1. VCP scanner JSON
+          # VCP (先試 docs/data.json，再試 GitHub Pages data.json)
           fetch_file "https://raw.githubusercontent.com/gtong814/hk-ggt-vcp-dashboard/main/docs/data.json" "data/vcp_data.json"
           if [ ! -s data/vcp_data.json ]; then
             fetch_file "https://gtong814.github.io/hk-ggt-vcp-dashboard/data.json" "data/vcp_data.json"
           fi
 
-          # 2. CCASS scanner summary JSON (optional if repo uses embedded rows)
-          fetch_file "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/ccass_scanner.json" "data/ccass_scanner.json"
+          # CCASS 總表 (先試 latest.json，再試 ccass_scanner.json)
+          fetch_file "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/latest.json" "data/ccass_scanner.json"
+          if [ ! -s data/ccass_scanner.json ]; then
+            fetch_file "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/ccass_scanner.json" "data/ccass_scanner.json"
+          fi
 
-          # 3. Core watchlist stock detail JSONs (00700, 09988, 01177, 02318, 06693, 01766)
+          # 核心個股明細
           for code in 00700 09988 01177 02318 06693 01766; do
             fetch_file "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/stocks/${code}.json" "data/stocks/${code}.json"
           done
-
-      - name: Commit synced data
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: sync VCP and CCASS data $(date -u +'%Y-%m-%d %H:%M')"
-            git push
-          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -71,7 +63,7 @@ jobs:
           path: "."
 
   deploy:
-    needs: sync-and-build
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
