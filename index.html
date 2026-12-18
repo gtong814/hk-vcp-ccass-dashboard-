@@ -332,6 +332,22 @@
       const val = c.score ?? c.total_score ?? c.ccass_score ?? 0;
       return Number.isNaN(Number(val)) ? 0 : Number(val);
     };
+    const normalizeCcassRow = c => {
+      const code = norm(c.code || c.ticker || c.stock_code);
+      return {
+        ...c,
+        code,
+        name: resolveName(code, c.name || c.stock_name),
+        score: getCcassScore(c),
+        mainPct: Number(c.mainPct ?? c.main_pct ?? c.main_force_pct ?? 0),
+        cr10: Number(c.cr10 ?? c.cr10_pct ?? 0),
+        cr10Chg: Number(c.cr10Chg ?? c.cr10_chg ?? 0),
+        southNet: Number(c.southNet ?? c.south_net ?? c.north_net ?? 0),
+        retailNet: Number(c.retailNet ?? c.retail_net ?? 0),
+        chg5d: Number(c.chg5d ?? c.chg_5d ?? 0),
+        mrs: Number(c.mrs ?? c.rs_63d ?? 0)
+      };
+    };
     const resolveName = (code, rawName, fallback = "") => {
       const k = norm(code);
       const s = String(rawName || "").trim();
@@ -371,20 +387,28 @@
       }
       if (ccass) {
         const list = Array.isArray(ccass) ? ccass : (ccass.rows || ccass.items || ccass.stocks || []);
-        if (list.length) CCASS_ROWS = list.map(c => {
-          const code = norm(c.code || c.ticker || c.stock_code);
-          return { ...c, code, name: resolveName(code, c.name || c.stock_name), score: getCcassScore(c) };
-        });
+        if (list.length) CCASS_ROWS = list.map(normalizeCcassRow);
+      } else {
+        CCASS_ROWS = FALLBACK_CCASS.map(normalizeCcassRow);
       }
 
       const map = new Map();
       VCP_ITEMS.forEach(v => { const c = norm(v.ticker); if (c) map.set(c, { code: c, vcp: v, ccass: null }); });
-      CCASS_ROWS.forEach(c => { const k = norm(c.code || c.ticker || c.stock_code); if (!k) return; c.code = k; c.name = resolveName(k, c.name); map.has(k) ? (map.get(k).ccass = c) : map.set(k, { code: k, vcp: null, ccass: c }); });
-      MERGED_ROWS = Array.from(map.values()).sort((a, b) => ((isVcpValid(b.vcp) ? 100 : 0) + getCcassScore(b.ccass)) - ((isVcpValid(a.vcp) ? 100 : 0) + getCcassScore(a.ccass)));
+      CCASS_ROWS.forEach(c => { const k = c.code; if (!k) return; map.has(k) ? (map.get(k).ccass = c) : map.set(k, { code: k, vcp: null, ccass: c }); });
+
+      // 雙邊齊料（有 VCP Valid + 有 CCASS）排最頂，其次按 CCASS 分數與 TT 分數排序
+      MERGED_ROWS = Array.from(map.values()).sort((a, b) => {
+        const bothA = (isVcpValid(a.vcp) && a.ccass) ? 1 : 0;
+        const bothB = (isVcpValid(b.vcp) && b.ccass) ? 1 : 0;
+        if (bothB !== bothA) return bothB - bothA;
+        const sa = (isVcpValid(a.vcp) ? 100 : 0) + getCcassScore(a.ccass);
+        const sb = (isVcpValid(b.vcp) ? 100 : 0) + getCcassScore(b.ccass);
+        return sb - sa;
+      });
 
       document.getElementById("globalMeta").textContent = `VCP 更新：${VCP_META.updated_at}（${VCP_META.benchmark}）｜CCASS 總池：${CCASS_ROWS.length} 檔`;
       document.getElementById("kpiTotal").textContent = CCASS_ROWS.length;
-      document.getElementById("kpiSA").textContent = CCASS_ROWS.filter(r => r.flags?.sa || getCcassScore(r) >= 65).length;
+      document.getElementById("kpiSA").textContent = CCASS_ROWS.filter(r => r.flags?.sa || r.score >= 65).length;
       document.getElementById("kpiRes").textContent = CCASS_ROWS.filter(r => r.flags?.resonance).length;
       document.getElementById("kpiRS").textContent = CCASS_ROWS.filter(r => r.flags?.rssetup).length;
       document.getElementById("kpiOther").textContent = CCASS_ROWS.filter(r => r.flags?.other).length;
@@ -433,7 +457,7 @@
           <td class="down">${v?.stop_loss ? fmt(v.stop_loss) : "-"} ${sp != null ? `(${fmt(sp,1)}%)` : ""}</td>
           <td>${c ? `<span class="score-pill grade-${c.grade || "C"}">${scoreVal}</span>` : "-"}</td>
           <td class="${(c?.mainPct||0)>=0?"up":"down"}">${c ? `${fmt(c.mainPct)}%` : "-"}</td>
-          <td>${c ? `${fmt(c.cr10,1)}%` : "-"}</td>
+          <td>${c ? `${fmt(c.cr10,1)}%` : "-"} <span class="${(c?.cr10Chg||0)>=0?"up":"down"}">${c ? `${c.cr10Chg>=0?"+":""}${fmt(c.cr10Chg,2)}%` : ""}</span></td>
           <td class="${(c?.southNet||0)>=0?"up":"down"}">${c ? fmtInt(c.southNet) : "-"}</td>
           <td class="${(c?.retailNet||0)>=0?"up":"down"}">${c ? fmtInt(c.retailNet) : "-"}</td>
           <td class="text-left">${(c?.tags||[]).slice(0,3).map(t=>`<span class="tag-badge">${t}</span>`).join("")}</td>
