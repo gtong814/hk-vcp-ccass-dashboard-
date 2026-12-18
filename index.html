@@ -299,9 +299,11 @@
     const CCASS_SOURCES = [
       "./data/ccass_scanner.json",
       "./data/latest.json",
-      "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/latest.json"
+      "https://raw.githubusercontent.com/gtong814/hk-ccass-dashboard2/main/data/latest.json",
+      "https://gtong814.github.io/hk-ccass-dashboard2/data/latest.json"
     ];
     const NAME_MAP = {
+      "00151": "瑞安房地產",
       "00179": "德昌電機控股",
       "00189": "順風清潔能源",
       "00425": "敏實集團"
@@ -323,15 +325,21 @@
     let distChart = null;
 
     const norm = raw => { const d = String(raw || "").replace(/\D/g, ""); return d ? d.padStart(5, "0") : ""; };
+    const isVcpValid = v => v && (v.vcp_valid === 1 || v.vcp_valid === true || String(v.vcp_valid).toLowerCase() === "true");
+    const getCcassScore = c => {
+      if (!c) return 0;
+      const val = c.score ?? c.total_score ?? c.ccass_score ?? 0;
+      return Number.isNaN(Number(val)) ? 0 : Number(val);
+    };
     const resolveName = (code, rawName, fallback = "") => {
       const k = norm(code);
       const s = String(rawName || "").trim();
-      if (!s || /^股份\s*\d+$/i.test(s)) return NAME_MAP[k] || s || fallback;
+      if (!s || /^(股份\s*\d+|港股通)$/i.test(s)) return NAME_MAP[k] || s || fallback;
       return s;
     };
     const fmt = (n, dec = 2) => (n === null || n === undefined || n === "" || Number.isNaN(Number(n))) ? "-" : Number(n).toLocaleString("en-HK", { minimumFractionDigits: dec, maximumFractionDigits: dec });
     const fmtInt = n => (n === null || n === undefined || Number.isNaN(Number(n))) ? "-" : (Number(n) >= 0 ? "+" : "") + Math.round(Number(n)).toLocaleString("en-HK");
-    const zoneOf = v => !v ? "-" : (v.zone && v.zone !== "-" ? v.zone : (v.ready_to_buy === 1 ? "突破區" : (v.vcp_valid === 1 && Number(v.dist_pivot_pct) >= -6 && Number(v.dist_pivot_pct) <= 2 ? "伏擊區" : (v.vcp_valid === 1 ? "觀察區" : "未達標"))));
+    const zoneOf = v => !v ? "-" : (v.zone && v.zone !== "-" ? v.zone : (v.ready_to_buy === 1 ? "突破區" : (isVcpValid(v) && Number(v.dist_pivot_pct) >= -6 && Number(v.dist_pivot_pct) <= 2 ? "伏擊區" : (isVcpValid(v) ? "觀察區" : "未達標"))));
     const stopPctOf = v => {
       if (!v) return null;
       if (v.stop_loss_pct !== "" && v.stop_loss_pct != null) return Number(v.stop_loss_pct);
@@ -362,24 +370,27 @@
       }
       if (ccass) {
         const list = Array.isArray(ccass) ? ccass : (ccass.rows || ccass.items || ccass.stocks || []);
-        if (list.length) CCASS_ROWS = list.map(c => ({ ...c, code: norm(c.code || c.ticker || c.stock_code), name: resolveName(c.code || c.ticker || c.stock_code, c.name) }));
+        if (list.length) CCASS_ROWS = list.map(c => {
+          const code = norm(c.code || c.ticker || c.stock_code);
+          return { ...c, code, name: resolveName(code, c.name || c.stock_name), score: getCcassScore(c) };
+        });
       }
 
       const map = new Map();
       VCP_ITEMS.forEach(v => { const c = norm(v.ticker); if (c) map.set(c, { code: c, vcp: v, ccass: null }); });
       CCASS_ROWS.forEach(c => { const k = norm(c.code || c.ticker || c.stock_code); if (!k) return; c.code = k; c.name = resolveName(k, c.name); map.has(k) ? (map.get(k).ccass = c) : map.set(k, { code: k, vcp: null, ccass: c }); });
-      MERGED_ROWS = Array.from(map.values()).sort((a, b) => ((b.vcp?.vcp_valid ? 100 : 0) + (b.ccass?.score || 0)) - ((a.vcp?.vcp_valid ? 100 : 0) + (a.ccass?.score || 0)));
+      MERGED_ROWS = Array.from(map.values()).sort((a, b) => ((isVcpValid(b.vcp) ? 100 : 0) + getCcassScore(b.ccass)) - ((isVcpValid(a.vcp) ? 100 : 0) + getCcassScore(a.ccass)));
 
       document.getElementById("globalMeta").textContent = `VCP 更新：${VCP_META.updated_at}（${VCP_META.benchmark}）｜CCASS 總池：${CCASS_ROWS.length} 檔`;
       document.getElementById("kpiTotal").textContent = CCASS_ROWS.length;
-      document.getElementById("kpiSA").textContent = CCASS_ROWS.filter(r => r.flags?.sa || r.score >= 65).length;
+      document.getElementById("kpiSA").textContent = CCASS_ROWS.filter(r => r.flags?.sa || getCcassScore(r) >= 65).length;
       document.getElementById("kpiRes").textContent = CCASS_ROWS.filter(r => r.flags?.resonance).length;
       document.getElementById("kpiRS").textContent = CCASS_ROWS.filter(r => r.flags?.rssetup).length;
       document.getElementById("kpiOther").textContent = CCASS_ROWS.filter(r => r.flags?.other).length;
       document.getElementById("kpiWarn").textContent = CCASS_ROWS.filter(r => r.flags?.warn).length;
 
       document.getElementById("mKpiTotal").textContent = MERGED_ROWS.length;
-      document.getElementById("mKpiSuper").textContent = MERGED_ROWS.filter(m => m.vcp?.vcp_valid === 1 && (m.ccass?.score || 0) >= 65).length;
+      document.getElementById("mKpiSuper").textContent = MERGED_ROWS.filter(m => isVcpValid(m.vcp) && getCcassScore(m.ccass) >= 65).length;
       document.getElementById("mKpiSouth").textContent = MERGED_ROWS.filter(m => ["突破區","伏擊區"].includes(zoneOf(m.vcp)) && Number(m.ccass?.southNet || 0) > 0).length;
       document.getElementById("mKpiWarn").textContent = MERGED_ROWS.filter(m => m.ccass?.flags?.warn).length;
 
@@ -391,7 +402,7 @@
       const q = state.mSearch.trim().toLowerCase();
       return MERGED_ROWS.filter(m => {
         const z = zoneOf(m.vcp);
-        if (state.mFilter === "super" && !(m.vcp?.vcp_valid === 1 && (m.ccass?.score || 0) >= 65)) return false;
+        if (state.mFilter === "super" && !(isVcpValid(m.vcp) && getCcassScore(m.ccass) >= 65)) return false;
         if (state.mFilter === "buy_zone" && !["突破區","伏擊區"].includes(z)) return false;
         if (state.mFilter === "both" && !(m.vcp && m.ccass)) return false;
         if (state.mFilter === "south_buy" && !(Number(m.ccass?.southNet || 0) > 0 || (m.ccass?.tags || []).join(" ").includes("北水淨買"))) return false;
@@ -408,13 +419,14 @@
         const z = zoneOf(m.vcp), sp = stopPctOf(m.vcp), v = m.vcp, c = m.ccass;
         const displayName = resolveName(m.code, c?.name, v?.ticker || "");
         const zCls = z === "突破區" ? "badge-up" : (z === "伏擊區" ? "badge-warn" : "muted");
+        const scoreVal = c ? getCcassScore(c) : null;
         return `<tr class="stock-row ${m.code === state.selectedCode ? "selected-stock" : ""}" onclick="selectStock('${m.code}')">
           <td class="text-left"><strong>${m.code}</strong> ${displayName}<span class="sector-tag">${c?.sector || ""}</span></td>
           <td><span class="${zCls}">${z}</span></td><td>${fmt(v?.close ?? c?.price)}</td>
           <td>${v ? `${v.tt_score ?? (v.tt_pass ? 8 : 0)}/8` : "-"}</td>
           <td>${v?.pivot ? fmt(v.pivot) : "-"} <span class="${Number(v?.dist_pivot_pct)>=0?"up":"down"}">${v?.dist_pivot_pct ?? ""}</span></td>
           <td class="down">${v?.stop_loss ? fmt(v.stop_loss) : "-"} ${sp != null ? `(${fmt(sp,1)}%)` : ""}</td>
-          <td>${c ? `<span class="score-pill grade-${c.grade || "C"}">${c.score}</span>` : "-"}</td>
+          <td>${c ? `<span class="score-pill grade-${c.grade || "C"}">${scoreVal}</span>` : "-"}</td>
           <td class="${(c?.mainPct||0)>=0?"up":"down"}">${c ? `${fmt(c.mainPct)}%` : "-"}</td>
           <td>${c ? `${fmt(c.cr10,1)}%` : "-"}</td>
           <td class="${(c?.southNet||0)>=0?"up":"down"}">${c ? fmtInt(c.southNet) : "-"}</td>
@@ -429,18 +441,18 @@
       const list = VCP_ITEMS.filter(x => {
         if (q) { const t = String(x.ticker||"").toUpperCase(); return t.includes(q) || (qNum && t.replace(/\D/g,"").replace(/^0+/,"").includes(qNum)); }
         const d = Number(x.dist_pivot_pct);
-        if (state.vFilter === "stalk") return x.vcp_valid === 1 && x.dist_pivot_pct !== "" && d >= -6 && d <= 2;
+        if (state.vFilter === "stalk") return isVcpValid(x) && x.dist_pivot_pct !== "" && d >= -6 && d <= 2;
         if (state.vFilter === "buy") return x.ready_to_buy === 1;
-        if (state.vFilter === "vcp_tt") return x.vcp_valid === 1 && x.tt_pass === 1;
-        if (state.vFilter === "near") return x.vcp_valid === 1 && Number(x.tt_score) >= 6;
-        return x.vcp_valid === 1 || Number(x.tt_score) >= 6;
+        if (state.vFilter === "vcp_tt") return isVcpValid(x) && x.tt_pass === 1;
+        if (state.vFilter === "near") return isVcpValid(x) && Number(x.tt_score) >= 6;
+        return isVcpValid(x) || Number(x.tt_score) >= 6;
       });
       document.getElementById("vcpBody").innerHTML = list.map(x => {
         const code = norm(x.ticker), z = zoneOf(x), sp = stopPctOf(x);
         return `<tr class="stock-row ${code === state.selectedCode ? "selected-stock" : ""}" onclick="selectStock('${code}')">
           <td class="text-left"><strong>${x.ticker}</strong></td><td><span class="badge-up">${z}</span></td><td>${x.close}</td>
           <td>${x.rs_proxy}</td><td>${x.tt_score ?? (x.tt_pass ? 8 : 0)}/8</td><td class="text-left muted">${x.tt_missing || "-"}</td>
-          <td>${x.vcp_valid ? "YES" : "NO"}</td><td>${x.contractions}T (${x.depths_pct})</td><td>${x.pivot || "-"}</td>
+          <td>${isVcpValid(x) ? "YES" : "NO"}</td><td>${x.contractions}T (${x.depths_pct})</td><td>${x.pivot || "-"}</td>
           <td class="down">${x.stop_loss || "-"}</td><td class="down">${sp == null ? "-" : sp + "%"}</td>
           <td class="${Number(x.dist_pivot_pct)>=0?"up":"down"}">${x.dist_pivot_pct === "" ? "-" : x.dist_pivot_pct + "%"}</td><td>${x.vol_x50d}x</td>
         </tr>`;
@@ -455,7 +467,7 @@
         const dName = resolveName(r.code, r.name);
         if (q && !`${r.code} ${dName} ${r.sector}`.toLowerCase().includes(q)) return false;
         return true;
-      }).sort((a,b) => state.sortAsc ? (a.score||0)-(b.score||0) : (b.score||0)-(a.score||0));
+      }).sort((a,b) => state.sortAsc ? getCcassScore(a)-getCcassScore(b) : getCcassScore(b)-getCcassScore(a));
       const per = state.pageSize === "all" ? Math.max(1, filtered.length) : state.pageSize;
       const pages = Math.max(1, Math.ceil(filtered.length / per));
       state.currentPage = Math.max(1, Math.min(state.currentPage, pages));
@@ -463,7 +475,7 @@
       const pageRows = filtered.slice(start, start + per);
       document.getElementById("scannerBody").innerHTML = pageRows.map(r => `<tr class="stock-row ${r.code === state.selectedCode ? "selected-stock" : ""}" onclick="selectStock('${r.code}')">
         <td class="text-left"><strong>${r.code}</strong> ${resolveName(r.code, r.name)}<span class="sector-tag">${r.sector||""}</span></td>
-        <td><span class="score-pill grade-${r.grade||"C"}">${r.score}</span></td><td>${fmt(r.price)}</td>
+        <td><span class="score-pill grade-${r.grade||"C"}">${getCcassScore(r)}</span></td><td>${fmt(r.price)}</td>
         <td class="${r.chg5d>=0?"up":"down"}">${fmt(r.chg5d)}%</td><td class="${r.mrs>=0?"up":"down"}">${fmt(r.mrs)}</td>
         <td>${fmt(r.mainPct)}%</td><td>${fmt(r.cr10,1)}%</td><td class="${r.cr10Chg>=0?"up":"down"}">${fmt(r.cr10Chg)}%</td>
         <td class="${r.southNet>=0?"up":"down"}">${fmtInt(r.southNet)}</td><td class="${r.retailNet>=0?"up":"down"}">${fmtInt(r.retailNet)}</td>
@@ -552,7 +564,7 @@
       exportCsv(["ticker","zone","close","tt_score","vcp_valid","pivot","stop_loss","dist_pivot_pct"], VCP_ITEMS.map(x=>[x.ticker,zoneOf(x),x.close,x.tt_score,x.vcp_valid,x.pivot,x.stop_loss,x.dist_pivot_pct]), "HK_VCP.csv");
     }
     function downloadMergedCSV() {
-      exportCsv(["code","name","zone","close","vcp_valid","ccass_score","main_pct","cr10","south_net","retail_net"], getMergedFiltered().map(m=>[m.code,resolveName(m.code,m.ccass?.name,""),zoneOf(m.vcp),m.vcp?.close??m.ccass?.price??"",m.vcp?.vcp_valid??"",m.ccass?.score??"",m.ccass?.mainPct??"",m.ccass?.cr10??"",m.ccass?.southNet??"",m.ccass?.retailNet??""]), "HK_VCP_CCASS_Merged.csv");
+      exportCsv(["code","name","zone","close","vcp_valid","ccass_score","main_pct","cr10","south_net","retail_net"], getMergedFiltered().map(m=>[m.code,resolveName(m.code,m.ccass?.name,""),zoneOf(m.vcp),m.vcp?.close??m.ccass?.price??"",m.vcp?.vcp_valid??"",getCcassScore(m.ccass),m.ccass?.mainPct??"",m.ccass?.cr10??"",m.ccass?.southNet??"",m.ccass?.retailNet??""]), "HK_VCP_CCASS_Merged.csv");
     }
 
     document.querySelectorAll("#mainTabs .tab-btn").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#mainTabs .tab-btn").forEach(x=>x.classList.toggle("active",x===b)); document.querySelectorAll(".view-section").forEach(s=>s.classList.toggle("active",s.id==="view-"+b.dataset.tab)); });
