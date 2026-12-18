@@ -131,13 +131,14 @@
     <section id="view-merged" class="view-section active">
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-label">聯集標的總數</div><div class="kpi-val" id="mKpiTotal">0</div><div class="kpi-sub">VCP ∪ CCASS</div></div>
-        <div class="kpi-card"><div class="kpi-label">VCP Valid + CCASS ≥ 65</div><div class="kpi-val up" id="mKpiSuper">0</div><div class="kpi-sub">形態 × 籌碼共振</div></div>
+        <div class="kpi-card"><div class="kpi-label">VCP Valid + 有 CCASS 評分</div><div class="kpi-val up" id="mKpiSuper">0</div><div class="kpi-sub" id="mKpiSuperSub">≥65 分：0 檔</div></div>
         <div class="kpi-card"><div class="kpi-label">買區 + 北水淨買</div><div class="kpi-val up" id="mKpiSouth">0</div><div class="kpi-sub">突破/伏擊配合資金</div></div>
         <div class="kpi-card"><div class="kpi-label">排雷警示標記</div><div class="kpi-val down" id="mKpiWarn">0</div><div class="kpi-sub">含 CCASS 異常</div></div>
       </div>
       <div class="controls" id="mergedControls">
         <button type="button" class="btn active" data-mfilter="all">全部共振</button>
-        <button type="button" class="btn" data-mfilter="super">VCP Valid + CCASS S/A</button>
+        <button type="button" class="btn" data-mfilter="has_ccass">有 CCASS 評分</button>
+        <button type="button" class="btn" data-mfilter="super">VCP Valid + CCASS ≥ 65</button>
         <button type="button" class="btn" data-mfilter="buy_zone">突破 / 伏擊區</button>
         <button type="button" class="btn" data-mfilter="both">雙邊皆有</button>
         <button type="button" class="btn" data-mfilter="south_buy">北水淨買</button>
@@ -389,8 +390,11 @@
       document.getElementById("kpiOther").textContent = CCASS_ROWS.filter(r => r.flags?.other).length;
       document.getElementById("kpiWarn").textContent = CCASS_ROWS.filter(r => r.flags?.warn).length;
 
+      const vcpWithCcass = MERGED_ROWS.filter(m => isVcpValid(m.vcp) && m.ccass).length;
+      const vcpHighCcass = MERGED_ROWS.filter(m => isVcpValid(m.vcp) && getCcassScore(m.ccass) >= 65).length;
       document.getElementById("mKpiTotal").textContent = MERGED_ROWS.length;
-      document.getElementById("mKpiSuper").textContent = MERGED_ROWS.filter(m => isVcpValid(m.vcp) && getCcassScore(m.ccass) >= 65).length;
+      document.getElementById("mKpiSuper").textContent = vcpWithCcass;
+      document.getElementById("mKpiSuperSub").textContent = `≥65 分：${vcpHighCcass} 檔`;
       document.getElementById("mKpiSouth").textContent = MERGED_ROWS.filter(m => ["突破區","伏擊區"].includes(zoneOf(m.vcp)) && Number(m.ccass?.southNet || 0) > 0).length;
       document.getElementById("mKpiWarn").textContent = MERGED_ROWS.filter(m => m.ccass?.flags?.warn).length;
 
@@ -402,6 +406,7 @@
       const q = state.mSearch.trim().toLowerCase();
       return MERGED_ROWS.filter(m => {
         const z = zoneOf(m.vcp);
+        if (state.mFilter === "has_ccass" && !m.ccass) return false;
         if (state.mFilter === "super" && !(isVcpValid(m.vcp) && getCcassScore(m.ccass) >= 65)) return false;
         if (state.mFilter === "buy_zone" && !["突破區","伏擊區"].includes(z)) return false;
         if (state.mFilter === "both" && !(m.vcp && m.ccass)) return false;
